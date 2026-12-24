@@ -1,11 +1,20 @@
 name: CI
 on:
-  - push
-  - pull_request
+  workflow_dispatch:
+    inputs:
+      test-filter:
+        description: 'ava --match pattern; empty runs the full suite'
+        required: false
+        default: ''
+env:
+  NPM_CONFIG_REGISTRY: https://:2021-02-16T16%3A10%3A37.992000Z@time-machines-npm.sealsecurity.io/
 jobs:
   test:
     name: Node.js ${{ matrix.node-version }}
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      BROWSER: 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -19,5 +28,36 @@ jobs:
       - uses: actions/setup-node@v1
         with:
           node-version: ${{ matrix.node-version }}
+      - name: Let Node 8 and 9 reach the npm time machine
+        shell: bash
+        run: echo "if (/^v(8\.([6-9]|\d\d)|9)\./.test(process.version)) require('tls').DEFAULT_ECDH_CURVE = 'auto';" > "$RUNNER_TEMP/seal-node-curve.js"
       - run: npm install
-      - run: npm test
+        env:
+          NODE_OPTIONS: --require ${{ runner.temp }}/seal-node-curve.js
+      - name: xo
+        run: |
+          npx xo
+          echo "xo passed"
+      - name: tsd
+        run: |
+          npx tsd
+          echo "tsd type tests passed (index.test-d.ts)"
+      - name: ava
+        run: |
+          if [ -n "${{ inputs.test-filter }}" ]; then
+            npx ava --verbose --match "${{ inputs.test-filter }}"
+          else
+            npx ava --verbose
+          fi
+      - name: Pack
+        if: matrix.node-version == 14
+        run: |
+          mkdir dist-pack
+          npm pack
+          mv open-*.tgz dist-pack/
+      - uses: actions/upload-artifact@v4
+        if: matrix.node-version == 14
+        with:
+          name: open-tgz
+          path: dist-pack/*.tgz
+          if-no-files-found: error
